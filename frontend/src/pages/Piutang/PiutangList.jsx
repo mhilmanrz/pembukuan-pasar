@@ -2,11 +2,11 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Outlet } from 'react-router-dom';
 import { getHutangPiutang, deleteHutangPiutang, getPelangganList } from '../../services/api';
 import { formatRupiah, formatKg, formatTanggal } from '../../utils/format';
-import { getDateParams } from '../../utils/dateHelper';
-import { usePeriode } from '../../context/PeriodeContext';
+import { useBatch } from '../../context/BatchContext';
 import PageHeader from '../../components/PageHeader';
 import SearchableSelect from '../../components/SearchableSelect';
-import DateFilterChips from '../../components/DateFilterChips';
+import BatchViewChips from '../../components/batch/BatchViewChips';
+import BatchBadge from '../../components/batch/BatchBadge';
 
 export default function PiutangList() {
   const navigate = useNavigate();
@@ -14,15 +14,14 @@ export default function PiutangList() {
   const [loading, setLoading] = useState(true);
   const [pelangganList, setPelangganList] = useState([]);
 
-  const { globalFilter, setGlobalFilter, globalDari, setGlobalDari, globalSampai, setGlobalSampai, periodeAktif, periodeList } = usePeriode();
+  const { viewParam, refresh: refreshBatch } = useBatch();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedPelanggan, setExpandedPelanggan] = useState(null);
 
   useEffect(() => {
-    if (globalFilter === 'custom' && (!globalDari || !globalSampai)) return;
     fetchData();
-  }, [globalFilter, globalDari, globalSampai, periodeAktif, periodeList]);
+  }, [viewParam]);
 
   useEffect(() => { fetchPelangganList(); }, []);
 
@@ -31,8 +30,9 @@ export default function PiutangList() {
   };
 
   const fetchData = async () => {
+    if (viewParam == null) { setItems([]); setLoading(false); return; }
     setLoading(true);
-    try { setItems((await getHutangPiutang({ ...getDateParams(globalFilter, globalDari, globalSampai, periodeAktif, periodeList), tipe: 'piutang' })).data); }
+    try { setItems((await getHutangPiutang({ batch_id: viewParam, tipe: 'piutang' })).data); }
     catch (err) { console.error('Gagal memuat data:', err); }
     finally { setLoading(false); }
   };
@@ -70,7 +70,7 @@ export default function PiutangList() {
 
   const handleDelete = async (id) => {
     if (!confirm('Yakin hapus data ini? Semua cicilan terkait juga akan dihapus.')) return;
-    try { await deleteHutangPiutang(id); fetchData(); } catch { alert('Gagal menghapus data'); }
+    try { await deleteHutangPiutang(id); fetchData(); refreshBatch(); } catch (err) { alert(err.response?.data?.error || 'Gagal menghapus data'); }
   };
 
   return (
@@ -82,12 +82,8 @@ export default function PiutangList() {
       <div className="mb-6 space-y-3">
         <SearchableSelect value={searchQuery} onChange={(val) => setSearchQuery(val)} options={pelangganList.map(p => p.nama)}
           placeholder="Ketik & pilih pelanggan (kosongkan untuk tampil semua)" allowNew={false} />
-        <DateFilterChips
-          filter={globalFilter} onFilterChange={setGlobalFilter}
-          dari={globalDari} onDariChange={setGlobalDari}
-          sampai={globalSampai} onSampaiChange={setGlobalSampai}
-          color="orange"
-        />  </div>
+        <BatchViewChips />
+      </div>
 
       {/* Summary */}
       {!loading && filteredItems.length > 0 && (
@@ -192,7 +188,8 @@ export default function PiutangList() {
                     <div key={item.id} className={`bg-surface-card rounded-2xl p-4 border transition-colors ${lunas ? 'border-emerald-500/30' : 'border-border hover:border-orange-500/30'}`}>
                       <div className="flex items-start justify-between">
                         <div className="flex-1" onClick={() => navigate(`/piutang/bayar/${encodeURIComponent(item.nama)}`)} role="button">
-                          <div className="flex items-center gap-2 mb-1">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <BatchBadge nomor={item.batch_nomor} />
                             {lunas && <span className="text-xs bg-emerald-500/15 text-emerald-500 px-2 py-0.5 rounded-full font-bold">✓ Lunas</span>}
                             <span className="text-xs text-text-muted">{formatTanggal(item.tanggal)}</span>
                           </div>
@@ -216,7 +213,7 @@ export default function PiutangList() {
           ))}
         </div>
       )}
-      <Outlet context={{ onSuccess: () => { fetchData(); fetchPelangganList(); } }} />
+      <Outlet context={{ onSuccess: () => { fetchData(); fetchPelangganList(); refreshBatch(); } }} />
     </div>
   );
 }
