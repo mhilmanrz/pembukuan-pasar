@@ -2,11 +2,11 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Outlet } from 'react-router-dom';
 import { getBarangMasuk, getPengirimList, deleteBarangMasuk } from '../../services/api';
 import { formatRupiah, formatKg, formatTanggal } from '../../utils/format';
-import { useBatch } from '../../context/BatchContext';
+import { getDateParams } from '../../utils/dateHelper';
+import { usePeriode } from '../../context/PeriodeContext';
 import PageHeader from '../../components/PageHeader';
 import SearchableSelect from '../../components/SearchableSelect';
-import BatchViewChips from '../../components/batch/BatchViewChips';
-import BatchBadge from '../../components/batch/BatchBadge';
+import DateFilterChips from '../../components/DateFilterChips';
 
 export default function BarangMasukList() {
   const navigate = useNavigate();
@@ -18,14 +18,15 @@ export default function BarangMasukList() {
   // Accordion state
   const [expandedPengirim, setExpandedPengirim] = useState(null);
 
-  // Pilihan batch (sama dengan Beranda)
-  const { viewParam, refresh: refreshBatch } = useBatch();
+  // Global Periode Context
+  const { globalFilter, setGlobalFilter, globalDari, setGlobalDari, globalSampai, setGlobalSampai, periodeAktif, periodeList } = usePeriode();
 
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    if (globalFilter === 'custom' && (!globalDari || !globalSampai)) return;
     fetchData();
-  }, [viewParam]);
+  }, [globalFilter, globalDari, globalSampai, periodeAktif, periodeList]);
 
   useEffect(() => { fetchPengirimList(); }, []);
 
@@ -39,10 +40,10 @@ export default function BarangMasukList() {
   };
 
   const fetchData = async () => {
-    if (viewParam == null) { setItems([]); setLoading(false); return; }
     setLoading(true);
     try {
-      const res = await getBarangMasuk({ batch_id: viewParam });
+      const params = getDateParams(globalFilter, globalDari, globalSampai, periodeAktif, periodeList);
+      const res = await getBarangMasuk(params);
       setItems(res.data);
     } catch (err) {
       console.error('Gagal memuat data:', err);
@@ -97,9 +98,8 @@ export default function BarangMasukList() {
     try {
       await deleteBarangMasuk(id);
       fetchData();
-      refreshBatch();
     } catch (err) {
-      alert(err?.response?.data?.error || 'Gagal menghapus data');
+      alert('Gagal menghapus data');
     }
   };
 
@@ -125,7 +125,15 @@ export default function BarangMasukList() {
           placeholder="Ketik & pilih nama pengirim (kosongkan untuk tampil semua)"
           allowNew={false}
         />
-        <BatchViewChips />
+        <DateFilterChips
+          filter={globalFilter}
+          onFilterChange={setGlobalFilter}
+          dari={globalDari}
+          onDariChange={setGlobalDari}
+          sampai={globalSampai}
+          onSampaiChange={setGlobalSampai}
+          color="melon"
+        />
       </div>
 
       {/* Summary Totals */}
@@ -263,7 +271,6 @@ export default function BarangMasukList() {
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <BatchBadge nomor={item.batch_nomor} />
                       <span className="text-[11px] font-bold bg-surface-elevated text-text-secondary px-2 py-0.5 rounded-full">{item.nama_pengirim}</span>
                       {item.no_plat_mobil && (
                         <span className="text-[9px] font-semibold bg-surface-elevated text-text-muted px-1.5 py-0.5 rounded-full">{item.no_plat_mobil}</span>
@@ -311,7 +318,7 @@ export default function BarangMasukList() {
           <button className="absolute top-4 right-4 bg-surface p-2 rounded-full text-text-primary">✕</button>
         </div>
       )}
-      <Outlet context={{ onSuccess: () => { fetchData(); fetchPengirimList(); refreshBatch(); } }} />
+      <Outlet context={{ onSuccess: () => { fetchData(); fetchPengirimList(); } }} />
     </div>
   );
 }

@@ -2,9 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import { getBarangMasuk, getPenjualan, getHutangPiutang, restoreBarangMasuk, restorePenjualan, restoreHutangPiutang, getRiwayatPembayaran } from '../services/api';
 import { formatRupiah, formatKg, formatTanggal } from '../utils/format';
 import PageHeader from '../components/PageHeader';
-import BatchBadge from '../components/batch/BatchBadge';
-import { useBatch } from '../context/BatchContext';
-import { batchColor } from '../utils/batch';
 
 export default function Riwayat() {
   const [activeTab, setActiveTab] = useState('transaksi'); // 'transaksi' | 'pembayaran'
@@ -21,13 +18,9 @@ export default function Riwayat() {
   // Shared filters
   const [dari, setDari] = useState('');
   const [sampai, setSampai] = useState('');
-  // Filter batch: '' = semua, 'lama' = data lama, atau id batch
-  const [batchF, setBatchF] = useState('');
-  const { batches } = useBatch();
-  const batchesDesc = useMemo(() => [...batches].sort((a, b) => b.nomor - a.nomor), [batches]);
 
-  useEffect(() => { fetchTransaksi(); }, [dari, sampai, showDeleted, batchF]);
-  useEffect(() => { fetchPembayaran(); }, [dari, sampai, batchF]);
+  useEffect(() => { fetchTransaksi(); }, [dari, sampai, showDeleted]);
+  useEffect(() => { fetchPembayaran(); }, [dari, sampai]);
 
   const fetchTransaksi = async () => {
     setLoadingTx(true);
@@ -36,7 +29,6 @@ export default function Riwayat() {
       if (dari) params.dari = dari;
       if (sampai) params.sampai = sampai;
       if (showDeleted) params.status = 'deleted';
-      if (batchF) params.batch_id = batchF;
 
       const [bmRes, pjRes, hpRes] = await Promise.all([
         getBarangMasuk(params),
@@ -65,7 +57,6 @@ export default function Riwayat() {
       const params = {};
       if (dari) params.dari = dari;
       if (sampai) params.sampai = sampai;
-      if (batchF) params.batch_id = batchF;
       const res = await getRiwayatPembayaran(params);
       setPayments(res.data);
     } catch (err) {
@@ -79,9 +70,9 @@ export default function Riwayat() {
   const groupedPayments = useMemo(() => {
     const groups = {};
     payments.forEach(p => {
-      const key = `${p.tanggal_bayar}_${p.created_at?.split('.')[0]}_${p.sumber}_${p.nama_pihak}_${p.batch_id ?? 'lama'}`;
+      const key = `${p.tanggal_bayar}_${p.created_at?.split('.')[0]}_${p.sumber}_${p.nama_pihak}`;
       if (!groups[key]) {
-        groups[key] = { key, tanggal_bayar: p.tanggal_bayar, sumber: p.sumber, nama_pihak: p.nama_pihak, batch_nomor: p.batch_nomor, total: 0, totalKg: 0, count: 0 };
+        groups[key] = { key, tanggal_bayar: p.tanggal_bayar, sumber: p.sumber, nama_pihak: p.nama_pihak, total: 0, totalKg: 0, count: 0 };
       }
       groups[key].total += parseFloat(p.jumlah_bayar);
       groups[key].totalKg += parseFloat(p.kg_bayar) || 0;
@@ -98,7 +89,7 @@ export default function Riwayat() {
       fetchTransaksi();
     } catch (err) {
       console.error('Error restore:', err);
-      alert(err.response?.data?.error || 'Gagal memulihkan data');
+      alert('Gagal memulihkan data');
     }
   };
 
@@ -106,7 +97,7 @@ export default function Riwayat() {
     switch (type) {
       case 'barang_masuk': return { label: '📦 Stok Masuk', cls: 'bg-melon-500/15 text-melon-400' };
       case 'penjualan':    return { label: '💰 Penjualan', cls: 'bg-watermelon-500/15 text-watermelon-400' };
-      case 'hutang_piutang': return { label: '📋 Piutang', cls: 'bg-amber-500/15 text-amber-400' };
+      case 'hutang_piutang': return { label: '📋 Hutang/Piutang', cls: 'bg-amber-500/15 text-amber-400' };
       default: return { label: type, cls: 'bg-gray-500/15 text-gray-400' };
     }
   };
@@ -182,29 +173,6 @@ export default function Riwayat() {
         ))}
       </div>
 
-      {/* Filter batch */}
-      <div className="flex gap-2 overflow-x-auto pb-1.5 mb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <button type="button" onClick={() => setBatchF('')} aria-pressed={batchF === ''}
-          className={`shrink-0 px-3.5 py-2 rounded-full text-sm font-medium min-h-9 border border-transparent ${batchF === '' ? 'bg-surface-elevated text-white' : 'bg-surface-card text-text-secondary'}`}>
-          Semua
-        </button>
-        {batchesDesc.map((b) => {
-          const c = batchColor(b.nomor);
-          const on = batchF === String(b.id);
-          const aktif = b.status === 'aktif';
-          return (
-            <button key={b.id} type="button" onClick={() => setBatchF(String(b.id))} aria-pressed={on}
-              className={`shrink-0 px-3.5 py-2 rounded-full text-sm font-medium min-h-9 border ${on ? c.solid : aktif ? c.soft : 'bg-surface-card text-text-secondary border-transparent'}`}>
-              {aktif ? `${c.emoji} ` : ''}B{b.nomor}
-            </button>
-          );
-        })}
-        <button type="button" onClick={() => setBatchF('lama')} aria-pressed={batchF === 'lama'}
-          className={`shrink-0 px-3.5 py-2 rounded-full text-sm font-medium min-h-9 border border-transparent ${batchF === 'lama' ? 'bg-surface-elevated text-white' : 'bg-surface-card text-text-secondary'}`}>
-          🗄 Data lama
-        </button>
-      </div>
-
       {/* Date filters */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 justify-between items-start sm:items-center">
         <div className="flex gap-3 w-full sm:w-auto">
@@ -260,12 +228,11 @@ export default function Riwayat() {
               return (
                 <div key={`${item._type}-${item.id}-${idx}`} className={`bg-surface-card rounded-2xl p-4 border ${showDeleted ? 'border-rose-500/30 opacity-75' : 'border-border'}`}>
                   <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <BatchBadge nomor={item.batch_nomor} />
+                    <div className="flex items-center gap-2">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.label}</span>
                       <span className="text-xs text-text-muted">{formatTanggal(item._date)}</span>
                     </div>
-                    {showDeleted && item.batch_id != null && (
+                    {showDeleted && (
                       <button onClick={() => handleRestore(item)}
                         className="text-xs bg-emerald-500/10 text-emerald-500 px-3 py-1.5 rounded-lg hover:bg-emerald-500/20 font-bold transition-colors shadow-sm">
                         ↺ Pulihkan
@@ -278,9 +245,6 @@ export default function Riwayat() {
                 </div>
               );
             })}
-            {batchF === 'lama' && (
-              <p className="text-xs text-text-muted text-center pt-1">Data lama hanya untuk dilihat (tanpa edit/hapus)</p>
-            )}
           </div>
         )
       )}
@@ -307,7 +271,6 @@ export default function Riwayat() {
               <div key={group.key} className="bg-surface-card rounded-2xl p-4 border border-border">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <BatchBadge nomor={group.batch_nomor} />
                     <PaymentBadge sumber={group.sumber} />
                     <span className="text-xs text-text-muted">{formatTanggal(group.tanggal_bayar)}</span>
                     {group.count > 1 && (

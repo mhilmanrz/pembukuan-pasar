@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { BatchProvider } from './context/BatchContext';
+import { PeriodeProvider } from './context/PeriodeContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import BottomNav from './components/BottomNav';
 import Login from './pages/Login';
@@ -14,7 +14,6 @@ import PiutangList from './pages/Piutang/PiutangList';
 import PiutangForm from './pages/Piutang/PiutangForm';
 import PiutangBayar from './pages/Piutang/PiutangBayar';
 import Riwayat from './pages/Riwayat';
-import Cost from './pages/Cost';
 import PublicPengirim from './pages/PublicPengirim';
 import PublicPelanggan from './pages/PublicPelanggan';
 
@@ -49,7 +48,6 @@ function AppLayout() {
             <Route path="bayar/:nama" element={<PiutangBayar />} />
           </Route>
 
-          <Route path="/cost" element={<Cost />} />
           <Route path="/riwayat" element={<Riwayat />} />
         </Routes>
       </main>
@@ -73,9 +71,9 @@ export default function App() {
             path="/*"
             element={
               <ProtectedRoute>
-                <BatchProvider>
+                <PeriodeProvider>
                   <AppLayout />
-                </BatchProvider>
+                </PeriodeProvider>
               </ProtectedRoute>
             }
           />

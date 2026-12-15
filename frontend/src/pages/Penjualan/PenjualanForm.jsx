@@ -5,12 +5,6 @@ import { todayStr } from '../../utils/format';
 // PageHeader removed
 import CurrencyInput from '../../components/CurrencyInput';
 import NumberInput from '../../components/NumberInput';
-import BatchSelector from '../../components/batch/BatchSelector';
-import NoBatchNotice from '../../components/batch/NoBatchNotice';
-import useFormBatch from '../../components/batch/useFormBatch';
-import { getLaporan } from '../../services/api';
-import { formatKg } from '../../utils/format';
-import { useBatch } from '../../context/BatchContext';
 
 export default function PenjualanForm() {
   const { id } = useParams();
@@ -22,33 +16,18 @@ export default function PenjualanForm() {
   const [form, setForm] = useState({ tanggal: todayStr(), sesi: 'siang', kg_terjual: '', total_uang: '' });
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(isEdit);
-  const { batchId, setBatchId, originalBatchId, setFromItem, isDataLama, noActive, remember } = useFormBatch(isEdit);
-  const { byId } = useBatch();
-  const [sisaStok, setSisaStok] = useState(null);
-
-  // Info sisa stok batch terpilih (peringatan saja, tidak memblokir)
-  useEffect(() => {
-    if (!batchId) { setSisaStok(null); return undefined; }
-    let cancelled = false;
-    getLaporan({ batch_id: batchId })
-      .then((r) => { if (!cancelled) setSisaStok(r.data.sisa_stok_kg); })
-      .catch(() => { if (!cancelled) setSisaStok(null); });
-    return () => { cancelled = true; };
-  }, [batchId]);
 
   useEffect(() => { if (isEdit) loadEditData(); }, []);
 
   const loadEditData = async () => {
     if (location.state?.item) {
       const item = location.state.item;
-      setFromItem(item);
       setForm({ tanggal: item.tanggal?.split('T')[0] || '', sesi: item.sesi, kg_terjual: item.kg_terjual, total_uang: item.total_uang });
       setLoading(false);
       return;
     }
     try {
       const item = (await getPenjualanById(id)).data;
-      setFromItem(item);
       setForm({ tanggal: item.tanggal?.split('T')[0] || '', sesi: item.sesi, kg_terjual: item.kg_terjual, total_uang: item.total_uang });
     } catch { alert('Gagal memuat data'); navigate('/penjualan'); }
     finally { setLoading(false); }
@@ -58,10 +37,8 @@ export default function PenjualanForm() {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = { ...form, batch_id: batchId };
-      if (isEdit) await updatePenjualan(id, payload);
-      else await createPenjualan(payload);
-      remember();
+      if (isEdit) await updatePenjualan(id, form);
+      else await createPenjualan(form);
       if (onSuccess) onSuccess();
       navigate('/penjualan');
     } catch (err) { alert(err.response?.data?.error || 'Gagal menyimpan'); }
@@ -70,7 +47,7 @@ export default function PenjualanForm() {
 
   const handleDelete = async () => {
     if (!confirm('Yakin hapus data ini?')) return;
-    try { await deletePenjualan(id); if (onSuccess) onSuccess(); navigate('/penjualan'); } catch (err) { alert(err.response?.data?.error || 'Gagal menghapus'); }
+    try { await deletePenjualan(id); if (onSuccess) onSuccess(); navigate('/penjualan'); } catch { alert('Gagal menghapus'); }
   };
 
   if (loading) return <div className="flex items-center justify-center py-20"><div className="w-8 h-8 border-2 border-watermelon-500 border-t-transparent rounded-full animate-spin" /></div>;
@@ -86,12 +63,7 @@ export default function PenjualanForm() {
           <button type="button" onClick={() => navigate('/penjualan')} className="p-2 bg-surface-elevated rounded-full text-text-muted hover:text-text-primary transition-colors">✕</button>
         </div>
 
-      {noActive || isDataLama ? (
-        <NoBatchNotice onClose={() => navigate('/penjualan')}
-          message={isDataLama ? 'Data lama (sebelum sistem batch) hanya bisa dilihat.' : 'Belum ada batch aktif. Buka batch dulu di Beranda sebelum mencatat.'} />
-      ) : (<>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <BatchSelector value={batchId} onChange={setBatchId} currentBatchId={originalBatchId} isEdit={isEdit} />
         <div>
           <label className="text-sm text-text-secondary mb-1 block">Tanggal</label>
           <input type="date" value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
@@ -116,17 +88,6 @@ export default function PenjualanForm() {
           <label className="text-sm text-text-secondary mb-1 block">KG Terjual</label>
           <NumberInput value={form.kg_terjual} onChange={(e) => setForm({ ...form, kg_terjual: e.target.value })}
             allowDecimals={true} suffix="kg" placeholder="Contoh: 150" className="w-full bg-surface-elevated border border-border rounded-xl px-4 py-3 text-text-primary" required />
-          {sisaStok !== null && byId(batchId)?.status === 'aktif' && (() => {
-            const extra = isEdit && batchId === originalBatchId ? parseFloat(location.state?.item?.kg_terjual) || 0 : 0;
-            const tersedia = sisaStok + extra;
-            const minus = (parseFloat(form.kg_terjual) || 0) > tersedia;
-            return (
-              <p className={`text-xs mt-1.5 ${minus ? 'text-amber-400' : 'text-text-muted'}`}>
-                Sisa stok Batch {byId(batchId)?.nomor}: {formatKg(tersedia)}
-                {minus && ' — perhatian: stok batch ini akan jadi minus (tetap bisa disimpan)'}
-              </p>
-            );
-          })()}
         </div>
         <div>
           <label className="text-sm text-text-secondary mb-1 block">Total Uang</label>
@@ -145,7 +106,6 @@ export default function PenjualanForm() {
           🗑️ Hapus Data Ini
         </button>
       )}
-      </>)}
       </div>
     </div>
   );

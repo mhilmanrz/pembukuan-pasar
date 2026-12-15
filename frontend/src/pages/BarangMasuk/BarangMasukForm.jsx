@@ -7,9 +7,6 @@ import { compressImage } from '../../utils/imageCompressor';
 import SearchableSelect from '../../components/SearchableSelect';
 import CurrencyInput from '../../components/CurrencyInput';
 import NumberInput from '../../components/NumberInput';
-import BatchSelector from '../../components/batch/BatchSelector';
-import NoBatchNotice from '../../components/batch/NoBatchNotice';
-import useFormBatch from '../../components/batch/useFormBatch';
 
 export default function BarangMasukForm() {
   const { id } = useParams();
@@ -23,7 +20,6 @@ export default function BarangMasukForm() {
   const [loading, setLoading] = useState(isEdit);
   const [pengirimList, setPengirimList] = useState([]);
   const [compressing, setCompressing] = useState(false);
-  const { batchId, setBatchId, originalBatchId, setFromItem, isDataLama, noActive, remember } = useFormBatch(isEdit);
 
   useEffect(() => {
     fetchPengirimList();
@@ -37,14 +33,12 @@ export default function BarangMasukForm() {
   const loadEditData = async () => {
     if (location.state?.item) {
       const item = location.state.item;
-      setFromItem(item);
       setForm({ tanggal: item.tanggal?.split('T')[0] || '', kg: item.kg, nama_pengirim: item.nama_pengirim, harga: item.harga, gambar: item.gambar || [], no_plat_mobil: item.no_plat_mobil || '' });
       setLoading(false);
       return;
     }
     try {
       const item = (await getBarangMasukById(id)).data;
-      setFromItem(item);
       setForm({ tanggal: item.tanggal?.split('T')[0] || '', kg: item.kg, nama_pengirim: item.nama_pengirim, harga: item.harga, gambar: item.gambar || [], no_plat_mobil: item.no_plat_mobil || '' });
     } catch { alert('Gagal memuat data'); navigate('/barang-masuk'); }
     finally { setLoading(false); }
@@ -70,10 +64,8 @@ export default function BarangMasukForm() {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = { ...form, batch_id: batchId };
-      if (isEdit) await updateBarangMasuk(id, payload);
-      else await createBarangMasuk(payload);
-      remember();
+      if (isEdit) await updateBarangMasuk(id, form);
+      else await createBarangMasuk(form);
       if (onSuccess) onSuccess();
       navigate('/barang-masuk');
     } catch (err) { alert(err.response?.data?.error || 'Gagal menyimpan'); }
@@ -82,7 +74,7 @@ export default function BarangMasukForm() {
 
   const handleDelete = async () => {
     if (!confirm('Yakin hapus data ini?')) return;
-    try { await deleteBarangMasuk(id); if (onSuccess) onSuccess(); navigate('/barang-masuk'); } catch (err) { alert(err.response?.data?.error || 'Gagal menghapus'); }
+    try { await deleteBarangMasuk(id); if (onSuccess) onSuccess(); navigate('/barang-masuk'); } catch { alert('Gagal menghapus'); }
   };
 
   if (loading) return <div className="flex items-center justify-center py-20"><div className="w-8 h-8 border-2 border-melon-500 border-t-transparent rounded-full animate-spin" /></div>;
@@ -98,12 +90,7 @@ export default function BarangMasukForm() {
           <button type="button" onClick={() => navigate('/barang-masuk')} className="p-2 bg-surface-elevated rounded-full text-text-muted hover:text-text-primary transition-colors">✕</button>
         </div>
 
-      {noActive || isDataLama ? (
-        <NoBatchNotice onClose={() => navigate('/barang-masuk')}
-          message={isDataLama ? 'Data lama (sebelum sistem batch) hanya bisa dilihat.' : 'Belum ada batch aktif. Buka batch dulu di Beranda sebelum mencatat.'} />
-      ) : (<>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <BatchSelector value={batchId} onChange={setBatchId} currentBatchId={originalBatchId} isEdit={isEdit} />
         <div>
           <label className="text-sm text-text-secondary mb-1 block">Tanggal</label>
           <input type="date" value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })}
@@ -166,7 +153,6 @@ export default function BarangMasukForm() {
           🗑️ Hapus Data Ini
         </button>
       )}
-      </>)}
       </div>
     </div>
   );

@@ -74,10 +74,13 @@ export const getLaporan = (params) => api.get('/laporan', { params });
 export const getGrafikPenjualan = (params) => api.get('/laporan/grafik', { params });
 export const getRiwayatPembayaran = (params) => api.get('/laporan/riwayat-pembayaran', { params });
 
-// Batch
-export const getBatchList = () => api.get('/batch');
-export const bukaBatch = (data) => api.post('/batch/buka', data);
-export const tutupBatch = (id, data) => api.put(`/batch/${id}/tutup`, data);
+// Periode Pembukuan
+export const getPeriodeAll = () => api.get('/periode');
+export const getPeriodeAktif = () => api.get('/periode/aktif');
+export const bukaBuku = (data) => api.post('/periode/buka', data);
+export const tutupBuku = (data) => api.put('/periode/tutup', data);
+export const updatePeriode = (id, data) => api.put(`/periode/${id}`, data);
+export const deletePeriode = (id) => api.delete(`/periode/${id}`);
 
 // Public Links
 export const getPublicPengirim = (token) => api.get(`/public/pengirim/${token}`);

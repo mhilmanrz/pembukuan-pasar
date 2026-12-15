@@ -2,28 +2,28 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Outlet } from 'react-router-dom';
 import { getPenjualan, deletePenjualan } from '../../services/api';
 import { formatRupiah, formatKg, formatTanggal } from '../../utils/format';
-import { useBatch } from '../../context/BatchContext';
+import { getDateParams } from '../../utils/dateHelper';
+import { usePeriode } from '../../context/PeriodeContext';
 import PageHeader from '../../components/PageHeader';
-import BatchViewChips from '../../components/batch/BatchViewChips';
-import BatchBadge from '../../components/batch/BatchBadge';
+import DateFilterChips from '../../components/DateFilterChips';
 
 export default function PenjualanList() {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const { viewParam, refresh: refreshBatch } = useBatch();
+  const { globalFilter, setGlobalFilter, globalDari, setGlobalDari, globalSampai, setGlobalSampai, periodeAktif, periodeList } = usePeriode();
 
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    if (globalFilter === 'custom' && (!globalDari || !globalSampai)) return;
     fetchData();
-  }, [viewParam]);
+  }, [globalFilter, globalDari, globalSampai, periodeAktif, periodeList]);
 
   const fetchData = async () => {
-    if (viewParam == null) { setItems([]); setLoading(false); return; }
     setLoading(true);
-    try { setItems((await getPenjualan({ batch_id: viewParam })).data); }
+    try { setItems((await getPenjualan(getDateParams(globalFilter, globalDari, globalSampai, periodeAktif, periodeList))).data); }
     catch (err) { console.error('Gagal memuat data:', err); }
     finally { setLoading(false); }
   };
@@ -42,8 +42,10 @@ export default function PenjualanList() {
 
   const handleDelete = async (id) => {
     if (!confirm('Yakin hapus data ini?')) return;
-    try { await deletePenjualan(id); fetchData(); refreshBatch(); } catch (err) { alert(err.response?.data?.error || 'Gagal menghapus data'); }
+    try { await deletePenjualan(id); fetchData(); } catch { alert('Gagal menghapus data'); }
   };
+
+  const filterLabel = { 'periode-ini': 'Periode Ini', 'bulan-ini': 'Bulan Ini', 'minggu-ini': 'Minggu Ini', 'hari-ini': 'Hari Ini', 'semua': 'Semua', 'custom': 'Custom' };
 
   return (
     <div>
@@ -62,14 +64,18 @@ export default function PenjualanList() {
               }`}>{s.label}</button>
           ))}
         </div>
-        <BatchViewChips />
-      </div>
+        <DateFilterChips
+          filter={globalFilter} onFilterChange={setGlobalFilter}
+          dari={globalDari} onDariChange={setGlobalDari}
+          sampai={globalSampai} onSampaiChange={setGlobalSampai}
+          color="watermelon"
+        />  </div>
 
       {/* Summary */}
       {!loading && filteredItems.length > 0 && (
         <div className="mb-6 grid grid-cols-2 gap-3">
           <div className="col-span-2 bg-gradient-to-br from-watermelon-500 to-watermelon-700 rounded-2xl p-4 shadow-lg text-white">
-            <p className="text-xs text-white/70 font-medium mb-1">Total Penjualan ({summary.count} transaksi)</p>
+            <p className="text-xs text-white/70 font-medium mb-1">Total Penjualan {filterLabel[globalFilter] || ''}</p>
             <p className="text-2xl font-bold">{formatRupiah(summary.totalUang)}</p>
           </div>
           <div className="bg-surface-card rounded-2xl p-3 border border-border">
@@ -93,8 +99,7 @@ export default function PenjualanList() {
           {filteredItems.map((item) => (
             <div key={item.id} className="bg-surface-card rounded-2xl p-4 border border-border hover:border-watermelon-500/30 transition-colors">
               <div className="flex justify-between items-start mb-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <BatchBadge nomor={item.batch_nomor} />
+                <div className="flex items-center gap-2">
                   <span className="text-xs font-bold bg-surface-elevated text-text-secondary px-2.5 py-1 rounded-full">Sesi {item.sesi === 'siang' ? '☀️ Siang' : '🌙 Malam'}</span>
                   <span className="text-xs text-text-muted">{formatTanggal(item.tanggal)}</span>
                 </div>
@@ -111,7 +116,7 @@ export default function PenjualanList() {
           ))}
         </div>
       )}
-      <Outlet context={{ onSuccess: () => { fetchData(); refreshBatch(); } }} />
+      <Outlet context={{ onSuccess: () => fetchData() }} />
     </div>
   );
 }
