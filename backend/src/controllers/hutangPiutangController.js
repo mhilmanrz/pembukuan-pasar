@@ -1,16 +1,18 @@
 const pool = require('../config/db');
+const { batchCondition, resolveBatchId, assertNotDataLama, sendError } = require('../utils/batch');
 
 // GET /api/hutang-piutang
 const getAll = async (req, res) => {
   try {
-    const { tipe, dari, sampai, status } = req.query;
+    const { tipe, dari, sampai, status, batch_id } = req.query;
     let query = `
-      SELECT hp.*, 
+      SELECT hp.*, b.nomor AS batch_nomor, b.status AS batch_status,
         COALESCE(SUM(p.jumlah_bayar), 0) AS total_dibayar,
         COALESCE(SUM(p.kg_bayar), 0) AS total_kg_dibayar,
         hp.jumlah_total - COALESCE(SUM(p.jumlah_bayar), 0) AS sisa_tagihan
       FROM hutang_piutang hp
       LEFT JOIN pembayaran p ON p.hutang_piutang_id = hp.id
+      LEFT JOIN batch b ON b.id = hp.batch_id
     `;
     const conditions = [];
     const params = [];
@@ -21,6 +23,10 @@ const getAll = async (req, res) => {
     } else {
       conditions.push('hp.deleted_at IS NULL');
     }
+
+    const batchCond = batchCondition('hp.batch_id', batch_id, params);
+    if (batchCond) conditions.push(batchCond);
+    paramIndex = params.length + 1;
 
     if (tipe) {
       conditions.push(`hp.tipe = $${paramIndex++}`);
@@ -41,12 +47,11 @@ const getAll = async (req, res) => {
       query += ' WHERE ' + conditions.join(' AND ');
     }
 
-    query += ' GROUP BY hp.id ORDER BY hp.tanggal DESC, hp.created_at DESC';
+    query += ' GROUP BY hp.id, b.id ORDER BY hp.tanggal DESC, hp.created_at DESC';
     const result = await pool.query(query, params);
     res.json(result.rows);
   } catch (err) {
-    console.error('Error getAll hutang_piutang:', err);
-    res.status(500).json({ error: 'Gagal mengambil data hutang/piutang' });
+    sendError(res, err, 'Gagal mengambil data hutang/piutang', 'Error getAll hutang_piutang:');
   }
 };
 
@@ -55,14 +60,15 @@ const getById = async (req, res) => {
   try {
     const { id } = req.params;
     const query = `
-      SELECT hp.*, 
+      SELECT hp.*, b.nomor AS batch_nomor, b.status AS batch_status,
         COALESCE(SUM(p.jumlah_bayar), 0) AS total_dibayar,
         COALESCE(SUM(p.kg_bayar), 0) AS total_kg_dibayar,
         hp.jumlah_total - COALESCE(SUM(p.jumlah_bayar), 0) AS sisa_tagihan
       FROM hutang_piutang hp
       LEFT JOIN pembayaran p ON p.hutang_piutang_id = hp.id
+      LEFT JOIN batch b ON b.id = hp.batch_id
       WHERE hp.id = $1 AND hp.deleted_at IS NULL
-      GROUP BY hp.id
+      GROUP BY hp.id, b.id
     `;
     const result = await pool.query(query, [id]);
     if (result.rows.length === 0) {
@@ -78,7 +84,7 @@ const getById = async (req, res) => {
 // POST /api/hutang-piutang
 const create = async (req, res) => {
   try {
-    const { tipe, tanggal, nama, kg, jumlah_total, keterangan } = req.body;
+    const { tipe, tanggal, nama, kg, jumlah_total, keterangan, batch_id } = req.body;
     if (!tipe || !tanggal || !nama || jumlah_total === undefined) {
       return res.status(400).json({ error: 'Field tipe, tanggal, nama, dan jumlah_total wajib diisi' });
     }
@@ -88,6 +94,7 @@ const create = async (req, res) => {
     if (kg && parseFloat(kg) < 0) return res.status(400).json({ error: 'Kg tidak boleh negatif' });
     if (parseFloat(jumlah_total) < 0) return res.status(400).json({ error: 'Jumlah total tidak boleh negatif' });
     if (nama.length > 100) return res.status(400).json({ error: 'Nama maksimal 100 karakter' });
+    const batchId = await resolveBatchId(batch_id, undefined);
     let pelangganId = null;
     if (tipe === 'piutang') {
       let pelangganResult = await pool.query('SELECT id FROM pelanggan WHERE nama = $1', [nama]);
@@ -100,13 +107,12 @@ const create = async (req, res) => {
     }
 
     const result = await pool.query(
-      'INSERT INTO hutang_piutang (tipe, tanggal, nama, pelanggan_id, kg, jumlah_total, keterangan) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
-      [tipe, tanggal, nama, pelangganId, kg || null, jumlah_total, keterangan || null]
+      'INSERT INTO hutang_piutang (tipe, tanggal, nama, pelanggan_id, kg, jumlah_total, keterangan, batch_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
+      [tipe, tanggal, nama, pelangganId, kg || null, jumlah_total, keterangan || null, batchId]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error('Error create hutang_piutang:', err);
-    res.status(500).json({ error: 'Gagal menambah hutang/piutang' });
+    sendError(res, err, 'Gagal menambah hutang/piutang', 'Error create hutang_piutang:');
   }
 };
 
@@ -114,7 +120,7 @@ const create = async (req, res) => {
 const update = async (req, res) => {
   try {
     const { id } = req.params;
-    const { tipe, tanggal, nama, kg, jumlah_total, keterangan } = req.body;
+    const { tipe, tanggal, nama, kg, jumlah_total, keterangan, batch_id } = req.body;
     if (tipe && !['hutang', 'piutang'].includes(tipe)) {
       return res.status(400).json({ error: 'Tipe harus hutang atau piutang' });
     }
@@ -122,11 +128,13 @@ const update = async (req, res) => {
     if (jumlah_total !== undefined && parseFloat(jumlah_total) < 0) return res.status(400).json({ error: 'Jumlah total tidak boleh negatif' });
     if (nama && nama.length > 100) return res.status(400).json({ error: 'Nama maksimal 100 karakter' });
     // Get current record to preserve fields and handle pelangganId relation correctly
-    const currentResult = await pool.query('SELECT tipe, nama, pelanggan_id FROM hutang_piutang WHERE id = $1', [id]);
+    const currentResult = await pool.query('SELECT tipe, nama, pelanggan_id, batch_id FROM hutang_piutang WHERE id = $1', [id]);
     if (currentResult.rows.length === 0) {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     const current = currentResult.rows[0];
+    assertNotDataLama(current);
+    const batchId = await resolveBatchId(batch_id, current.batch_id);
     const finalTipe = tipe !== undefined ? tipe : current.tipe;
     const finalNama = nama !== undefined ? nama : current.nama;
 
@@ -146,16 +154,15 @@ const update = async (req, res) => {
     }
 
     const result = await pool.query(
-      'UPDATE hutang_piutang SET tipe=COALESCE($1, tipe), tanggal=COALESCE($2, tanggal), nama=COALESCE($3, nama), pelanggan_id=$4, kg=COALESCE($5, kg), jumlah_total=COALESCE($6, jumlah_total), keterangan=COALESCE($7, keterangan) WHERE id=$8 RETURNING *',
-      [tipe, tanggal, nama, pelangganId, kg || null, jumlah_total, keterangan || null, id]
+      'UPDATE hutang_piutang SET tipe=COALESCE($1, tipe), tanggal=COALESCE($2, tanggal), nama=COALESCE($3, nama), pelanggan_id=$4, kg=COALESCE($5, kg), jumlah_total=COALESCE($6, jumlah_total), keterangan=COALESCE($7, keterangan), batch_id=$8 WHERE id=$9 RETURNING *',
+      [tipe, tanggal, nama, pelangganId, kg || null, jumlah_total, keterangan || null, batchId, id]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error('Error update hutang_piutang:', err);
-    res.status(500).json({ error: 'Gagal mengupdate hutang/piutang' });
+    sendError(res, err, 'Gagal mengupdate hutang/piutang', 'Error update hutang_piutang:');
   }
 };
 
@@ -163,14 +170,16 @@ const update = async (req, res) => {
 const remove = async (req, res) => {
   try {
     const { id } = req.params;
+    const cur = await pool.query('SELECT batch_id FROM hutang_piutang WHERE id = $1', [id]);
+    if (cur.rows.length === 0) return res.status(404).json({ error: 'Data tidak ditemukan' });
+    assertNotDataLama(cur.rows[0]);
     const result = await pool.query('UPDATE hutang_piutang SET deleted_at = NOW() WHERE id=$1 RETURNING *', [id]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     res.json({ message: 'Data berhasil dipindahkan ke tempat sampah' });
   } catch (err) {
-    console.error('Error delete hutang_piutang:', err);
-    res.status(500).json({ error: 'Gagal menghapus hutang/piutang' });
+    sendError(res, err, 'Gagal menghapus hutang/piutang', 'Error delete hutang_piutang:');
   }
 };
 
@@ -178,14 +187,16 @@ const remove = async (req, res) => {
 const restore = async (req, res) => {
   try {
     const { id } = req.params;
+    const cur = await pool.query('SELECT batch_id FROM hutang_piutang WHERE id = $1', [id]);
+    if (cur.rows.length === 0) return res.status(404).json({ error: 'Data tidak ditemukan' });
+    assertNotDataLama(cur.rows[0]);
     const result = await pool.query('UPDATE hutang_piutang SET deleted_at = NULL WHERE id=$1 RETURNING *', [id]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     res.json({ message: 'Data berhasil dipulihkan' });
   } catch (err) {
-    console.error('Error restore hutang_piutang:', err);
-    res.status(500).json({ error: 'Gagal memulihkan hutang/piutang' });
+    sendError(res, err, 'Gagal memulihkan hutang/piutang', 'Error restore hutang_piutang:');
   }
 };
 

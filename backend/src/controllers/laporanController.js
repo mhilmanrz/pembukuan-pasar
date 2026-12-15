@@ -1,8 +1,90 @@
 const pool = require('../config/db');
+const { batchCondition, sendError } = require('../utils/batch');
+
+/**
+ * Mode batch laporan: GET /api/laporan?batch_id=<id|aktif>[&dari=&sampai=]
+ * - Filter tanggal (dari/sampai) hanya menyaring omzet, modal, dan kas.
+ * - Sisa stok, piutang, dan hutang ke pengirim selalu untuk seluruh batch.
+ * - Batch yang sudah ditutup: sisa stok = 0 (sisa dicatat sebagai susut).
+ */
+const getLaporanBatch = async (req, res) => {
+  const { batch_id, dari, sampai } = req.query;
+  const params = [];
+  const cond = (col) => batchCondition(col, batch_id, params);
+  const bmB = cond('bm.batch_id');
+  const pjB = cond('pj.batch_id');
+  const hpB = cond('hp.batch_id');
+  const bB = cond('b.id');
+
+  const dateCond = (col) => {
+    const parts = [];
+    if (dari) { params.push(dari); parts.push(`${col} >= $${params.length}`); }
+    if (sampai) { params.push(sampai); parts.push(`${col} <= $${params.length}`); }
+    return parts.length ? parts.join(' AND ') : 'TRUE';
+  };
+  const bmD = dateCond('bm.tanggal');
+  const pjD = dateCond('pj.tanggal');
+  const hpD = dateCond('hp.tanggal');
+  const payD = dateCond('p.tanggal_bayar');
+
+  const query = `
+    SELECT
+      (SELECT COALESCE(SUM(bm.kg), 0) FROM barang_masuk bm WHERE bm.deleted_at IS NULL AND ${bmB}) AS kg_masuk,
+      (SELECT COALESCE(SUM(bm.harga), 0) FROM barang_masuk bm WHERE bm.deleted_at IS NULL AND ${bmB}) AS modal_total,
+      (SELECT COALESCE(SUM(bm.harga), 0) FROM barang_masuk bm WHERE bm.deleted_at IS NULL AND ${bmB} AND ${bmD}) AS modal,
+      (SELECT COALESCE(SUM(pbm.jumlah_bayar), 0) FROM pembayaran_barang_masuk pbm
+         JOIN barang_masuk bm ON bm.id = pbm.barang_masuk_id
+         WHERE bm.deleted_at IS NULL AND ${bmB}) AS dibayar_bm,
+      (SELECT COALESCE(SUM(pj.kg_terjual), 0) FROM penjualan pj WHERE pj.deleted_at IS NULL AND ${pjB}) AS kg_terjual,
+      (SELECT COALESCE(SUM(pj.total_uang), 0) FROM penjualan pj WHERE pj.deleted_at IS NULL AND ${pjB}) AS uang_pj_total,
+      (SELECT COALESCE(SUM(pj.total_uang), 0) FROM penjualan pj WHERE pj.deleted_at IS NULL AND ${pjB} AND ${pjD}) AS uang_pj,
+      (SELECT COALESCE(SUM(hp.jumlah_total), 0) FROM hutang_piutang hp
+         WHERE hp.deleted_at IS NULL AND hp.tipe = 'piutang' AND ${hpB}) AS piutang_total,
+      (SELECT COALESCE(SUM(hp.jumlah_total), 0) FROM hutang_piutang hp
+         WHERE hp.deleted_at IS NULL AND hp.tipe = 'piutang' AND ${hpB} AND ${hpD}) AS piutang,
+      (SELECT COALESCE(SUM(hp.kg), 0) FROM hutang_piutang hp
+         WHERE hp.deleted_at IS NULL AND hp.tipe = 'piutang' AND ${hpB}) AS kg_piutang,
+      (SELECT COALESCE(SUM(p.jumlah_bayar), 0) FROM pembayaran p
+         JOIN hutang_piutang hp ON hp.id = p.hutang_piutang_id
+         WHERE hp.deleted_at IS NULL AND hp.tipe = 'piutang' AND ${hpB}) AS dibayar_piutang_total,
+      (SELECT COALESCE(SUM(p.jumlah_bayar), 0) FROM pembayaran p
+         JOIN hutang_piutang hp ON hp.id = p.hutang_piutang_id
+         WHERE hp.deleted_at IS NULL AND hp.tipe = 'piutang' AND ${hpB} AND ${payD}) AS dibayar_piutang,
+      (SELECT COALESCE(SUM(GREATEST(
+          COALESCE((SELECT SUM(bm.kg) FROM barang_masuk bm WHERE bm.batch_id = b.id AND bm.deleted_at IS NULL), 0)
+        - COALESCE((SELECT SUM(pj.kg_terjual) FROM penjualan pj WHERE pj.batch_id = b.id AND pj.deleted_at IS NULL), 0)
+        , 0)), 0) FROM batch b WHERE b.status = 'tutup' AND ${bB}) AS susut_kg
+  `;
+  const { rows } = await pool.query(query, params);
+  const r = Object.fromEntries(Object.entries(rows[0]).map(([k, v]) => [k, parseFloat(v)]));
+
+  const omzet = r.uang_pj + r.piutang;
+  const omzetTotal = r.uang_pj_total + r.piutang_total;
+  res.json({
+    mode: 'batch',
+    sisa_stok_kg: r.kg_masuk - r.kg_terjual - r.susut_kg,
+    omzet,
+    modal: r.modal,
+    keuntungan: omzet - r.modal,
+    kas_diterima: r.uang_pj + r.dibayar_piutang,
+    piutang_belum_tertagih: r.piutang_total - r.dibayar_piutang_total,
+    hutang_belum_dibayar: r.modal_total - r.dibayar_bm,
+    kg_masuk: r.kg_masuk,
+    kg_terjual: r.kg_terjual,
+    kg_piutang: r.kg_piutang,
+    susut_kg: r.susut_kg,
+    omzet_total: omzetTotal,
+    modal_total: r.modal_total,
+    keuntungan_total: omzetTotal - r.modal_total,
+  });
+};
 
 // GET /api/laporan?dari=YYYY-MM-DD&sampai=YYYY-MM-DD
 const getLaporan = async (req, res) => {
   try {
+    if (req.query.batch_id !== undefined && req.query.batch_id !== '') {
+      return await getLaporanBatch(req, res);
+    }
     const { dari, sampai } = req.query;
     
     // Build date filter conditions
@@ -142,8 +224,7 @@ const getLaporan = async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('Error getLaporan:', err);
-    res.status(500).json({ error: 'Gagal mengambil laporan' });
+    sendError(res, err, 'Gagal mengambil laporan', 'Error getLaporan:');
   }
 };
 
@@ -211,7 +292,7 @@ const getGrafikPenjualan = async (req, res) => {
 // GET /api/laporan/riwayat-pembayaran — All payments (piutang + barang masuk)
 const getRiwayatPembayaran = async (req, res) => {
   try {
-    const { dari, sampai } = req.query;
+    const { dari, sampai, batch_id } = req.query;
 
     let dateFilter = '';
     const params = [];
@@ -226,6 +307,10 @@ const getRiwayatPembayaran = async (req, res) => {
       dateFilter = 'AND p.tanggal_bayar <= $1';
       params.push(sampai);
     }
+    const paramsHP = [...params];
+    const paramsBM = [...params];
+    const hpBatch = batchCondition('hp.batch_id', batch_id, paramsHP);
+    const bmBatch = batchCondition('bm.batch_id', batch_id, paramsBM);
 
     // Piutang payments
     const piutangQuery = `
@@ -233,10 +318,12 @@ const getRiwayatPembayaran = async (req, res) => {
         p.id, p.tanggal_bayar, p.jumlah_bayar, p.kg_bayar, p.created_at,
         'piutang' AS sumber,
         hp.nama AS nama_pihak,
-        hp.id AS referensi_id
+        hp.id AS referensi_id,
+        hp.batch_id, b.nomor AS batch_nomor
       FROM pembayaran p
       JOIN hutang_piutang hp ON p.hutang_piutang_id = hp.id
-      WHERE hp.tipe = 'piutang' AND hp.deleted_at IS NULL ${dateFilter}
+      LEFT JOIN batch b ON b.id = hp.batch_id
+      WHERE hp.tipe = 'piutang' AND hp.deleted_at IS NULL ${dateFilter}${hpBatch ? ' AND ' + hpBatch : ''}
       ORDER BY p.tanggal_bayar DESC, p.created_at DESC
     `;
 
@@ -246,16 +333,18 @@ const getRiwayatPembayaran = async (req, res) => {
         pbm.id, pbm.tanggal_bayar, pbm.jumlah_bayar, NULL AS kg_bayar, pbm.created_at,
         'stok_masuk' AS sumber,
         bm.nama_pengirim AS nama_pihak,
-        bm.id AS referensi_id
+        bm.id AS referensi_id,
+        bm.batch_id, b.nomor AS batch_nomor
       FROM pembayaran_barang_masuk pbm
       JOIN barang_masuk bm ON pbm.barang_masuk_id = bm.id
-      WHERE bm.deleted_at IS NULL ${dateFilter}
+      LEFT JOIN batch b ON b.id = bm.batch_id
+      WHERE bm.deleted_at IS NULL ${dateFilter.replace(/p\.tanggal_bayar/g, 'pbm.tanggal_bayar')}${bmBatch ? ' AND ' + bmBatch : ''}
       ORDER BY pbm.tanggal_bayar DESC, pbm.created_at DESC
     `;
 
     const [piutangRes, bmRes] = await Promise.all([
-      pool.query(piutangQuery, params),
-      pool.query(bmQuery, params),
+      pool.query(piutangQuery, paramsHP),
+      pool.query(bmQuery, paramsBM),
     ]);
 
     // Merge and sort by tanggal_bayar DESC
@@ -267,8 +356,7 @@ const getRiwayatPembayaran = async (req, res) => {
 
     res.json(all);
   } catch (err) {
-    console.error('Error getRiwayatPembayaran:', err);
-    res.status(500).json({ error: 'Gagal mengambil riwayat pembayaran' });
+    sendError(res, err, 'Gagal mengambil riwayat pembayaran', 'Error getRiwayatPembayaran:');
   }
 };
 

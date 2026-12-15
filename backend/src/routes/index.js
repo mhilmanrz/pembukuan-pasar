@@ -8,6 +8,7 @@ const hutangPiutangController = require('../controllers/hutangPiutangController'
 const laporanController = require('../controllers/laporanController');
 const publicController = require('../controllers/publicController');
 const periodeController = require('../controllers/periodeController');
+const batchController = require('../controllers/batchController');
 
 // ──────────────────────────────────────
 // Auth (public)
@@ -65,7 +66,12 @@ router.put('/hutang-piutang/:id', hutangPiutangController.update);
 router.delete('/hutang-piutang/:id', hutangPiutangController.remove);
 router.put('/hutang-piutang/:id/restore', hutangPiutangController.restore);
 
-// Periode Pembukuan
+// Batch (sistem buku baru)
+router.get('/batch', batchController.getAll);
+router.post('/batch/buka', batchController.buka);
+router.put('/batch/:id/tutup', batchController.tutup);
+
+// Periode Pembukuan (lama, tidak dipakai di UI baru)
 router.get('/periode', periodeController.getAll);
 router.get('/periode/aktif', periodeController.getAktif);
 router.post('/periode/buka', periodeController.bukaBuku);

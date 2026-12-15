@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react';
 import { getGrafikPenjualan } from '../services/api';
 import { formatRupiah, formatKg } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
-import { usePeriode } from '../context/PeriodeContext';
-import { getDateParams } from '../utils/dateHelper';
+import { useBatch } from '../context/BatchContext';
+import { localToday, daysBetween, formatTgl } from '../utils/batch';
 import PageHeader from '../components/PageHeader';
-import DateFilterChips from '../components/DateFilterChips';
-import PeriodeBanner from '../components/PeriodeBanner';
+import BatchBanner from '../components/batch/BatchBanner';
+import BatchViewChips from '../components/batch/BatchViewChips';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -18,25 +18,7 @@ import {
   BarChart,
   Bar,
 } from 'recharts';
-import api from '../services/api';
-
-const cards = [
-  { key: 'sisa_stok_kg', label: 'Sisa Stok', icon: '🍉', format: formatKg, color: 'from-melon-600 to-melon-800' },
-  { key: 'omzet', label: 'Omzet', icon: '📈', format: formatRupiah, color: 'from-watermelon-600 to-watermelon-800' },
-  { key: 'modal', label: 'Modal', icon: '💰', format: formatRupiah, color: 'from-indigo-600 to-indigo-800' },
-  { key: 'keuntungan', label: 'Keuntungan', icon: '📊', format: formatRupiah, color: 'from-teal-600 to-teal-800' },
-  { key: 'kas_diterima', label: 'Kas Diterima', icon: '💵', format: formatRupiah, color: 'from-emerald-600 to-emerald-800' },
-  { key: 'piutang_belum_tertagih', label: 'Piutang Belum Tertagih', icon: '📤', format: formatRupiah, color: 'from-amber-600 to-amber-800' },
-  { key: 'hutang_belum_dibayar', label: 'Hutang Belum Dibayar', icon: '📥', format: formatRupiah, color: 'from-rose-600 to-rose-800' },
-];
-
-const filterLabel = {
-  'periode-ini': '(Periode Ini)',
-  'bulan-ini': '(Bulan Ini)',
-  'hari-ini': '(Hari Ini)',
-  'semua': '(Semua Waktu)',
-  custom: '(Kustom)',
-};
+import { getLaporan } from '../services/api';
 
 const periodeOptions = [
   { val: 'mingguan', label: 'Mingguan' },
@@ -62,32 +44,79 @@ const CustomTooltip = ({ active, payload, label }) => {
   return null;
 };
 
+function StatCard({ label, value, icon, color, wide, tag, loading }) {
+  return (
+    <div className={`bg-gradient-to-br ${color} rounded-2xl p-4 shadow-lg ${wide ? 'col-span-2' : 'col-span-1'}`}>
+      {wide ? (
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm text-white/80 font-medium">{label}</p>
+            <p className="text-2xl font-bold text-white mt-1">
+              {loading ? <span className="inline-block w-24 h-8 bg-white/20 rounded-lg animate-pulse" /> : value}
+            </p>
+          </div>
+          <span className="text-4xl opacity-80">{icon}</span>
+        </div>
+      ) : (
+        <div className="flex flex-col h-full gap-2">
+          <span className="text-2xl opacity-80 mb-1">{icon}</span>
+          <div className="mt-auto">
+            <p className="text-[11px] text-white/80 font-medium leading-tight mb-0.5">
+              {label}
+              {tag && <span className="ml-1 text-[10px] px-1.5 py-px rounded-md bg-white/20 font-semibold">{tag}</span>}
+            </p>
+            <p className="text-[15px] sm:text-base font-bold text-white whitespace-nowrap overflow-hidden text-ellipsis">
+              {loading ? <span className="inline-block w-16 h-5 bg-white/20 rounded-lg animate-pulse" /> : value}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const dateChip = (on) => `shrink-0 px-3.5 py-2 rounded-full text-sm font-medium min-h-9 ${on ? 'bg-surface-elevated text-white' : 'bg-surface-card text-text-secondary'}`;
+
 export default function Dashboard() {
   const { logout } = useAuth();
-  const { globalFilter, setGlobalFilter, globalDari, setGlobalDari, globalSampai, setGlobalSampai, periodeAktif, periodeList } = usePeriode();
+  const { view, viewParam, viewBatch, dateF, setDateF, batches, loading: batchLoading } = useBatch();
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const [chartData, setChartData] = useState([]);
   const [chartLoading, setChartLoading] = useState(true);
   const [periode, setPeriode] = useState('mingguan');
 
+  const isClosed = !!viewBatch && viewBatch.status !== 'aktif';
+  const isGab = view === 'gab';
+  const today = localToday();
+  const useToday = dateF === 'today' && !isClosed;
+
   useEffect(() => {
-    async function fetchData() {
-      try {
-        setLoading(true);
-        const params = getDateParams(globalFilter, globalDari, globalSampai, periodeAktif, periodeList);
-        const res = await api.get(`/laporan?${new URLSearchParams(params).toString()}`);
-        setData(res.data);
-      } catch (err) {
-        console.error('Gagal memuat laporan', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, [globalFilter, globalDari, globalSampai, periodeAktif, periodeList]);
+    if (viewParam === null || viewParam === undefined) { setLoading(false); return undefined; }
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    const params = { batch_id: viewParam };
+    if (useToday) { params.dari = today; params.sampai = today; }
+    getLaporan(params)
+      .then((res) => { if (!cancelled) setData(res.data); })
+      .catch((err) => { if (!cancelled) { console.error('Gagal memuat laporan', err); setError('Gagal memuat ringkasan'); } })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [viewParam, useToday, today, batches]);
+
+  const subtitle = isGab
+    ? 'Gabungan batch aktif'
+    : viewBatch
+      ? `Batch ${viewBatch.nomor} · ${viewBatch.status === 'aktif'
+        ? `hari ke-${daysBetween(viewBatch.tanggal_buka, today)}`
+        : `ditutup ${formatTgl(viewBatch.tanggal_tutup)}`}`
+      : 'Ringkasan pembukuan Pasar';
+  const show = loading || !data;
+  const pct = data && data.kg_masuk ? ((data.susut_kg / data.kg_masuk) * 100).toFixed(1) : '0';
 
   useEffect(() => {
     fetchGrafik();
@@ -108,8 +137,8 @@ export default function Dashboard() {
   return (
     <div>
       <PageHeader 
-        title="Dashboard" 
-        subtitle="Ringkasan pembukuan Pasar" 
+        title="Beranda"
+        subtitle={subtitle}
         action={
           <button
             onClick={logout}
@@ -123,62 +152,54 @@ export default function Dashboard() {
         }
       />
 
-      <div className="mb-2 mt-2">
-        <PeriodeBanner onPeriodeSelect={setGlobalFilter} />
-      </div>
+      <BatchBanner />
+      <BatchViewChips />
 
-      {/* Filter */}
-      <div className="mb-6">
-        <DateFilterChips
-          filter={globalFilter}
-          onFilterChange={setGlobalFilter}
-          dari={globalDari}
-          onDariChange={setGlobalDari}
-          sampai={globalSampai}
-          onSampaiChange={setGlobalSampai}
-          color="watermelon"
-        />
-      </div>
+      {!batchLoading && viewParam == null ? (
+        <div className="text-center py-12 text-text-muted">
+          <span className="text-5xl block mb-3">🍉</span>
+          <p>Belum ada batch. Tekan <b className="text-text-primary">+ Buka Batch Baru</b> untuk mulai mencatat.</p>
+        </div>
+      ) : (
+        <>
+          {!isClosed && (
+            <div className="flex gap-2 mt-1.5">
+              <button type="button" className={dateChip(dateF === 'all')} aria-pressed={dateF === 'all'} onClick={() => setDateF('all')}>Seluruh batch</button>
+              <button type="button" className={dateChip(dateF === 'today')} aria-pressed={dateF === 'today'} onClick={() => setDateF('today')}>Hari Ini</button>
+            </div>
+          )}
 
-      {/* Cards */}
-      <div className="grid grid-cols-2 gap-3">
-        {cards.map((card, index) => (
-          <div
-            key={card.key}
-            className={`bg-gradient-to-br ${card.color} rounded-2xl p-4 shadow-lg transition-transform duration-200 active:scale-[0.98] ${index === 0 ? 'col-span-2' : 'col-span-1'}`}
-          >
-            {index === 0 ? (
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-white/80 font-medium">{card.label}</p>
-                  <p className="text-2xl font-bold text-white mt-1">
-                    {loading ? (
-                      <span className="inline-block w-24 h-8 bg-white/20 rounded-lg animate-pulse" />
-                    ) : (
-                      card.format(data?.[card.key] ?? 0)
-                    )}
-                  </p>
-                </div>
-                <span className="text-4xl opacity-80">{card.icon}</span>
-              </div>
-            ) : (
-              <div className="flex flex-col h-full gap-2">
-                <span className="text-2xl opacity-80 mb-1">{card.icon}</span>
-                <div className="mt-auto">
-                  <p className="text-[11px] text-white/80 font-medium leading-tight mb-0.5">{card.label}</p>
-                  <p className="text-[15px] sm:text-base font-bold text-white whitespace-nowrap overflow-hidden text-ellipsis">
-                    {loading ? (
-                      <span className="inline-block w-16 h-5 bg-white/20 rounded-lg animate-pulse" />
-                    ) : (
-                      card.format(data?.[card.key] ?? 0)
-                    )}
-                  </p>
-                </div>
-              </div>
+          {error && <p className="text-sm text-watermelon-400 mt-3">{error}</p>}
+
+          {isClosed && data && (
+            <div className="bg-surface-card border border-border rounded-xl p-3 mt-3 text-sm space-y-1">
+              <div className="flex justify-between"><span className="text-text-muted">Stok masuk</span><b>{formatKg(data.kg_masuk)}</b></div>
+              <div className="flex justify-between"><span className="text-text-muted">Terjual</span><b>{formatKg(data.kg_terjual)}</b></div>
+              <div className="flex justify-between"><span className="text-text-muted">Susut</span><b className="text-amber-400">{formatKg(data.susut_kg)} ({pct}%)</b></div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 mt-3">
+            {!isClosed && (
+              <StatCard wide loading={show} icon="🍉" color="from-melon-600 to-melon-800"
+                label={`Sisa Stok${useToday ? ' (seluruh batch)' : ''}`} value={formatKg(data?.sisa_stok_kg ?? 0)} />
             )}
+            <StatCard loading={show} icon="📈" color="from-watermelon-600 to-watermelon-800" label="Omzet" value={formatRupiah(data?.omzet ?? 0)} />
+            <StatCard loading={show} icon="💰" color="from-indigo-600 to-indigo-800" label="Modal" value={formatRupiah(data?.modal ?? 0)} />
+            <StatCard loading={show && !isGab} icon="📊" color="from-teal-600 to-teal-800" label="Laba Kotor"
+              tag={isGab ? null : isClosed ? 'final' : 'sementara'}
+              value={isGab ? '—' : formatRupiah(data?.keuntungan ?? 0)} />
+            <StatCard loading={show} icon="💵" color="from-emerald-600 to-emerald-800" label="Kas Diterima" value={formatRupiah(data?.kas_diterima ?? 0)} />
+            <StatCard loading={show} icon="📤" color="from-amber-600 to-amber-800" label="Piutang Belum Tertagih" value={formatRupiah(data?.piutang_belum_tertagih ?? 0)} />
+            <StatCard loading={show} icon="📥" color="from-rose-600 to-rose-800" label="Hutang ke Pengirim" value={formatRupiah(data?.hutang_belum_dibayar ?? 0)} />
           </div>
-        ))}
-      </div>
+          {useToday && (
+            <p className="text-xs text-text-muted mt-2.5">
+              Filter "Hari Ini" hanya menyaring omzet, modal &amp; kas. Sisa stok, piutang &amp; hutang tetap untuk seluruh batch.
+            </p>
+          )}
+        </>
+      )}
 
       {/* Grafik Penjualan */}
       <div className="mt-8 bg-surface-card border border-border rounded-2xl p-5">
