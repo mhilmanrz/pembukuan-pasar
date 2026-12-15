@@ -57,6 +57,19 @@ npm install
 npm run migrate
 ```
 
+### Backup & Restore Database
+Jalankan dari folder `backend` dengan `DATABASE_URL` di `backend/.env` mengarah ke database yang ingin di-backup:
+```bash
+cd backend
+npm run backup
+# -> backend/backups/backup-YYYYMMDD-HHMMSS.json (isi semua tabel; hanya membaca DB)
+
+# Mengembalikan isi DB dari file backup (mengganti isi tabel yang ada di file):
+npm run restore -- backups/backup-YYYYMMDD-HHMMSS.json          # cek isi file saja
+npm run restore -- backups/backup-YYYYMMDD-HHMMSS.json --yakin  # benar-benar restore
+```
+File backup berisi data asli: simpan di tempat aman, jangan di-commit (folder `backend/backups/` sudah di-ignore).
+
 ### 2. Backend (API Server)
 ```bash
 cd backend

@@ -67,3 +67,6 @@ coverage/
 
 .vercel
 .env*
+
+# Backup database (berisi data asli)
+backend/backups/
